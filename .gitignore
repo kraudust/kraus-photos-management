@@ -1,0 +1,9 @@
+node_modules
+dist
+.wrangler
+.dev.vars
+*.pdf
+*.xlsx
+*.csv
+*.zip
+.DS_Store

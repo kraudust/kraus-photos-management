@@ -1,0 +1,35 @@
+{
+  "name": "photography-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run -s db && vite build && wrangler dev --port 5180 --ip localhost",
+    "db": "wrangler d1 migrations apply DB --local",
+    "sample": "npm run -s db && wrangler d1 execute DB --local --file scripts/sample-data.sql",
+    "check": "tsc --noEmit && tsc -p tsconfig.scripts.json",
+    "test": "npm run -s check && vitest run",
+    "build": "vite build",
+    "backup": "node scripts/backup.ts",
+    "daily-backup": "sh scripts/daily-backup.sh",
+    "empty-copy": "rm -rf .wrangler/empty-copy && wrangler d1 migrations apply DB --local --persist-to .wrangler/empty-copy && vite build && wrangler dev --port 5181 --ip localhost --persist-to .wrangler/empty-copy"
+  },
+  "dependencies": {
+    "@fontsource-variable/figtree": "^6.0.1",
+    "hono": "^5.0.7",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.2",
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  }
+}
