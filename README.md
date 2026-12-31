@@ -42,7 +42,7 @@ Then run `npm run daily-backup on https://your-app-address`. Use a separate toke
 | `npm run dev` | Starts the app at http://localhost:5180 |
 | `npm run sample` | Adds the made-up clients and shoots (safe to repeat) |
 | `npm run empty-copy` | Starts a separate, empty copy at http://localhost:5181, for trying a restore |
-| `npm run backup` | Saves a backup zip in `~/Photography Backups` now |
+| `npm run backup` | Saves a backup zip in `~/kraus_photos_management_backups` now |
 | `npm run daily-backup on` | Saves one every day by itself (`off` stops it). Keeps 30 daily and one a month |
 | `npm run deploy` | Tests the app and puts it online |
 | `npm test` | Runs every automatic test |

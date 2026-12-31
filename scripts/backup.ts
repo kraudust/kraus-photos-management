@@ -14,7 +14,7 @@ const arg = (name: string) => {
   return i > 0 ? process.argv[i + 1] : undefined
 }
 const url = (arg('url') ?? 'http://localhost:5180').replace(/\/$/, '')
-const folder = arg('to') ?? join(homedir(), 'Photography Backups')
+const folder = arg('to') ?? join(homedir(), 'kraus_photos_management_backups')
 const now = new Date()
 const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 const daily = join(folder, 'Daily'), monthly = join(folder, 'Monthly')

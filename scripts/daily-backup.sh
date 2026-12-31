@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 name=photography-app.daily-backup
-home="$HOME/Library/Application Support/Photography Backup"
+home="$HOME/Library/Application Support/photography-backup-job"
 plist="${PLIST_DIR:-$HOME/Library/LaunchAgents}/$name.plist"
 case "${1:-}" in
   on)
@@ -32,7 +32,7 @@ case "${1:-}" in
     [ -n "${PLIST_DIR:-}" ] && exit 0
     launchctl bootout "gui/$(id -u)/$name" 2>/dev/null || true
     launchctl bootstrap "gui/$(id -u)" "$plist"
-    echo "Daily backup is on. Backups go in: $HOME/Photography Backups"
+    echo "Daily backup is on. Backups go in: $HOME/kraus_photos_management_backups"
     ;;
   off)
     launchctl bootout "gui/$(id -u)/$name" 2>/dev/null || true
