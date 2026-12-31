@@ -7,7 +7,7 @@ import { useApp } from '../state.tsx'
 import { Confirm, download, Head, showDate, today } from '../ui.tsx'
 
 async function getPdf(id: string) {
-  const r = await fetch('/api/contracts/' + id)
+  const r = await fetch('/api/contracts/' + id, { redirect: 'manual' })
   if (!r.ok) throw new Error("One of the contracts couldn't be read, so no backup was made. Try again.")
   return new Uint8Array(await r.arrayBuffer())
 }

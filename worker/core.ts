@@ -7,10 +7,14 @@ import { addressOf, milesX100 } from './validate.ts'
 export interface Env {
   DB: D1Database
   FILES: R2Bucket
-  /** Set only on a Mac running the app locally. Real logins arrive in stage 6. */
+  /** Set only on a Mac running the app locally, and ignored anywhere but localhost. */
   LOCAL_USER?: string
-  /** Lets the daily backup job read data. It can't change anything. */
-  BACKUP_KEY?: string
+  /** The Cloudflare team that signs people in, such as my-team.cloudflareaccess.com. */
+  ACCESS_TEAM?: string
+  /** The audience tag of the Access application in front of this app. */
+  ACCESS_AUD?: string
+  /** Who may use the app, and the name to show for each: "a@example.com=Ada, b@example.com=Ben". */
+  PEOPLE?: string
 }
 export type App = { Bindings: Env; Variables: { user: string } }
 export type Ctx = Context<App>

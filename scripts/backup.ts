@@ -20,23 +20,28 @@ const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}
 const daily = join(folder, 'Daily'), monthly = join(folder, 'Monthly')
 const target = join(daily, `photography-backup-${day}.zip`)
 
-/** The key lives in the Mac's Keychain, never in a file. The copy on this Mac doesn't need one. */
-function key() {
+/** Cloudflare's service token for backups. It lives in the Mac's Keychain, never in a file. The copy on this Mac doesn't need one. */
+function token(): Record<string, string> {
+  const find = (...more: string[]) => execFileSync('/usr/bin/security', ['find-generic-password', '-s', 'photography-backup', ...more], { stdio: ['ignore', 'pipe', 'ignore'] }).toString()
+  let id: string | undefined, secret: string
   try {
-    return execFileSync('/usr/bin/security', ['find-generic-password', '-s', 'photography-backup', '-w'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
+    id = /"acct"<blob>="([^"]+)"/.exec(find())?.[1]
+    secret = find('-w').trim()
   } catch {
-    return ''
+    throw new Error("The backup token isn't in this Mac's Keychain.")
   }
+  if (!id || !secret) throw new Error("The backup token in this Mac's Keychain is incomplete.")
+  return { 'CF-Access-Client-Id': id, 'CF-Access-Client-Secret': secret }
 }
 
 async function main() {
   if (process.argv.includes('--if-needed') && existsSync(target)) return
   const local = /^http:\/\/localhost(:\d+)?$/.test(url)
   if (!local && !url.startsWith('https://')) throw new Error('The app address must start with https.')
-  const secret = local ? '' : key()
-  const headers: Record<string, string> = secret ? { Authorization: `Bearer ${secret}` } : {}
+  const headers = local ? {} : token()
   const get = async (path: string) => {
-    const r = await fetch(url + '/api' + path, { headers, signal: AbortSignal.timeout(120_000), redirect: 'error' })
+    const r = await fetch(url + '/api' + path, { headers, signal: AbortSignal.timeout(120_000), redirect: 'manual' })
+    if (!local && (r.status === 302 || r.status === 401 || r.status === 403)) throw new Error('The app refused the backup token. It may have expired or been removed.')
     if (!r.ok) throw new Error(`The app answered ${r.status} for ${path.split('/')[1]}.`)
     return r
   }
@@ -61,8 +66,8 @@ async function main() {
   const mine = readdirSync(daily).filter(f => /^photography-backup-\d{4}-\d\d-\d\d\.zip$/.test(f)).sort()
   for (const old of mine.slice(0, -KEEP_DAILY)) rmSync(join(daily, old))
 
-  await fetch(url + '/api/backups', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: '{"kind":"Daily"}', signal: AbortSignal.timeout(30_000) })
-    .catch(() => console.error("The backup was saved, but the app couldn't be told about it."))
+  await fetch(url + '/api/backups', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: '{"kind":"Daily"}', redirect: 'manual', signal: AbortSignal.timeout(30_000) })
+    .then(r => { if (!r.ok) throw new Error() }).catch(() => console.error("The backup was saved, but the app couldn't be told about it."))
   console.log(`Saved ${target} (${(statSync(target).size / 1e6).toFixed(1)} MB, ${data.contacts.length} contacts, ${data.shoots.length} shoots, ${data.contracts.length} contracts)`)
 }
 

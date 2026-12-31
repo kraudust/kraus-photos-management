@@ -7,6 +7,7 @@ import {
 import { type App, Conflict, CONTACT, type Ctx, cutoff, type Env, getContact, getShoot, guardFiled, log, NotFound, now, PAYMENT, rememberPlace, save, toContact } from './core.ts'
 import { addresses } from './addresses.ts'
 import { entries } from './entries.ts'
+import { login } from './login.ts'
 import { locations, nameIsFree } from './locations.ts'
 import { records } from './records.ts'
 import { asObject, contactInput, Invalid, price, shootInput, status, version, whole } from './validate.ts'
@@ -31,30 +32,21 @@ async function checkType(db: D1Database, type: string) {
 
 const app = new Hono<App>().basePath('/api')
 
-/** Compares without revealing, through timing, how much of a guess was right. */
-async function sameKey(a: string, b: string) {
-  const [x, y] = await Promise.all([a, b].map(async k => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(k)))))
-  return x!.reduce((d, v, i) => d | (v ^ y![i]!), 0) === 0
-}
+/** All the daily backup is allowed to do. */
 const backupMay = (method: string, path: string) =>
   method === 'GET' ? path === '/api/data' || /^\/api\/contracts\/[\w-]+$/.test(path) : method === 'POST' && path === '/api/backups'
 
 app.use(async (c, next) => {
   c.header('Cache-Control', 'no-store')
   c.header('X-Content-Type-Options', 'nosniff')
-  const key = c.req.header('authorization')?.replace(/^Bearer /, '')
-  if (key !== undefined) {
-    if (!c.env.BACKUP_KEY || !(await sameKey(key, c.env.BACKUP_KEY)) || !backupMay(c.req.method, c.req.path)) return c.json({ error: 'Not allowed.' }, 403)
-    c.set('user', 'Daily backup')
-    return next()
-  }
-  // Refuse everyone unless this is a known local copy, so an unfinished app can't be left open online.
-  if (!c.env.LOCAL_USER) return c.json({ error: 'Please log in.' }, 403)
+  const who = await login({ url: c.req.url, pass: c.req.header('cf-access-jwt-assertion') }, c.env)
+  if ('error' in who) return c.json({ error: who.error }, 403)
+  if (who.backup && !backupMay(c.req.method, c.req.path)) return c.json({ error: 'Not allowed.' }, 403)
   if (c.req.method !== 'GET') {
     const origin = c.req.header('origin')
     if (origin && origin !== new URL(c.req.url).origin) return c.json({ error: 'Not allowed.' }, 403)
   }
-  c.set('user', c.env.LOCAL_USER)
+  c.set('user', who.user)
   await next()
 })
 

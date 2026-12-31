@@ -12,6 +12,8 @@ export async function api<T = void>(method: string, path: string, body?: unknown
   try {
     r = await fetch('/api' + path, {
       method,
+      // the app never redirects. Cloudflare does, to its sign-in page, once a sign-in runs out.
+      redirect: 'manual',
       headers: file ? { 'Content-Type': 'application/pdf', 'X-File-Name': encodeURIComponent(body.name) }
         : body === undefined ? {} : { 'Content-Type': 'application/json' },
       body: file ? body : body === undefined ? undefined : JSON.stringify(body),
@@ -19,6 +21,7 @@ export async function api<T = void>(method: string, path: string, body?: unknown
   } catch {
     throw new ApiError("The app can't be reached, so nothing was saved. Check that it's running, then try again.")
   }
+  if (r.type === 'opaqueredirect') throw new ApiError('Your sign-in ran out, so nothing was saved. Open the app in a new tab to sign in, then come back here and try again.')
   if (r.status === 204) return undefined as T
   const reply = await r.json().catch(() => null)
   if (!r.ok) {

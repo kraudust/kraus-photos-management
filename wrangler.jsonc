@@ -1,14 +1,14 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "photography-app",
+  "name": "kraus-photos-management",
   "main": "worker/index.ts",
   "compatibility_date": "2026-08-01",
   "send_metrics": false,
-  "workers_dev": false,
+  "workers_dev": true,
   "preview_urls": false,
   "assets": { "directory": "dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
-  // database_id is a placeholder until the app goes online (stage 6)
-  "d1_databases": [{ "binding": "DB", "database_name": "photography", "database_id": "local-only", "migrations_dir": "migrations" }],
+  // database_id is the online database. preview_database_id is only a label for the separate copy on each Mac.
+  "d1_databases": [{ "binding": "DB", "database_name": "photography", "database_id": "b49947bb-21c5-4948-8f4f-6cfb3832e5fd", "preview_database_id": "local-only", "migrations_dir": "migrations" }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "photography-contracts" }],
   // once a day: permanently remove things deleted more than 30 days ago
   "triggers": { "crons": ["0 10 * * *"] }

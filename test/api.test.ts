@@ -23,6 +23,26 @@ const attach = (id: string, body = pdf(), name = 'Contract.pdf') =>
 const longAgo = (table: string, id: string) =>
   env.DB.prepare(`UPDATE ${table} SET deleted_at = '2020-01-01T00:00:00.000Z' WHERE id = ?`).bind(id).run()
 
+// Signing in online. Stands in for Cloudflare: its public keys, and the pass it adds to each request.
+const RSA = { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }
+const team = 'https://test-team.cloudflareaccess.com'
+const cloudflare = await crypto.subtle.generateKey(RSA, true, ['sign', 'verify']) as CryptoKeyPair
+const b64 = (x: string | ArrayBuffer) => btoa(typeof x === 'string' ? x : String.fromCharCode(...new Uint8Array(x))).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
+async function signed(claims: object = {}, key = cloudflare.privateKey, kid = 'k1') {
+  const at = Math.floor(Date.now() / 1000)
+  const body = `${b64(JSON.stringify({ alg: 'RS256', kid, typ: 'JWT' }))}.${b64(JSON.stringify({ aud: ['app-tag'], email: 'ada@example.com', exp: at + 600, iat: at, nbf: at, iss: team, type: 'app', sub: 'u1', ...claims }))}`
+  return `${body}.${b64(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(body)))}`
+}
+const onlineEnv = { ...env, LOCAL_USER: undefined, ACCESS_TEAM: 'test-team.cloudflareaccess.com', ACCESS_AUD: 'app-tag', PEOPLE: 'ada@example.com=Ada, ben@example.com=Ben' }
+const online = (pass: string | undefined, method: string, path: string, body?: string, o: object = {}) =>
+  worker.fetch(new Request('https://app.example/api' + path, { method, body, headers: pass === undefined ? {} : { 'cf-access-jwt-assertion': pass } }) as never, { ...onlineEnv, ...o } as never, {} as never)
+const realFetch = globalThis.fetch
+beforeEach(() => {
+  globalThis.fetch = (async (u: string, o?: RequestInit) => u === `${team}/cdn-cgi/access/certs`
+    ? Response.json({ keys: [{ ...await crypto.subtle.exportKey('jwk', cloudflare.publicKey) as object, kid: 'k1', alg: 'RS256', use: 'sig' }] }) : realFetch(u, o)) as typeof fetch
+  return () => { globalThis.fetch = realFetch }
+})
+
 beforeEach(async () => {
   await applyD1Migrations(env.DB, env.TEST_MIGRATIONS)
   await env.DB.batch(['timers', 'payments', 'expenses', 'trips', 'locations', 'time_entries', 'filed_quarters', 'backups', 'contracts', 'shoots', 'contacts', 'changes'].map(t => env.DB.prepare(`DELETE FROM ${t}`)))
@@ -32,6 +52,37 @@ describe('access', () => {
   it('refuses everyone when no local user is set', async () => {
     const r = await worker.fetch(new Request(url + '/data') as never, { ...env, LOCAL_USER: undefined } as never, {} as never)
     expect(r.status).toBe(403)
+  })
+  it('lets in the people on the list, by name', async () => {
+    for (const [email, name] of [['ada@example.com', 'Ada'], ['BEN@example.com', 'Ben']]) {
+      const r = await online(await signed({ email }), 'POST', '/contacts', JSON.stringify({ ...ada, allowDuplicate: true }))
+      expect(r.status).toBe(201)
+      expect((await env.DB.prepare('SELECT who FROM changes ORDER BY id DESC LIMIT 1').first<{ who: string }>())!.who).toBe(name)
+    }
+  })
+  it('refuses anyone else, and any pass that is not right', async () => {
+    const good = await signed(), [h, b, sig] = good.split('.') as [string, string, string]
+    const none = btoa('{"alg":"none","typ":"JWT","kid":"k1"}').replaceAll('=', '')
+    const other = await crypto.subtle.generateKey(RSA, true, ['sign', 'verify']) as CryptoKeyPair
+    const soon = Math.floor(Date.now() / 1000)
+    const bad = {
+      'no pass': undefined, nonsense: 'x', 'empty parts': '..', unsigned: `${none}.${b}.`, 'changed after signing': `${h}.${(await signed({ email: 'x@example.com' })).split('.')[1]}.${sig}`,
+      'someone else': await signed({ email: 'stranger@example.com' }), 'email that contains ours': await signed({ email: 'ada@example.com.evil.example' }),
+      expired: await signed({ exp: soon - 5 }), 'never expires': await signed({ exp: undefined }), 'another app': await signed({ aud: ['other'] }), 'no app': await signed({ aud: undefined }),
+      'another team': await signed({ iss: 'https://evil.cloudflareaccess.com' }), 'a different kind': await signed({ type: 'org' }),
+      'nobody named': await signed({ email: undefined }), 'signed by someone else': await signed({}, other.privateKey), 'unknown key': await signed({}, other.privateKey, 'k2'),
+    }
+    for (const [why, pass] of Object.entries(bad)) expect([why, (await online(pass, 'GET', '/data')).status]).toEqual([why, 403])
+    expect((await online(good, 'GET', '/data')).status).toBe(200)
+  })
+  it('stays closed when a setting is missing, and ignores the local user online', async () => {
+    const pass = await signed()
+    for (const missing of ['ACCESS_TEAM', 'ACCESS_AUD', 'PEOPLE']) expect((await online(pass, 'GET', '/data', undefined, { [missing]: undefined })).status).toBe(403)
+    expect((await online(undefined, 'GET', '/data', undefined, { LOCAL_USER: 'Tester' })).status).toBe(403)
+  })
+  it('refuses changes sent from another website, even when signed in', async () => {
+    const send = async (origin: string) => (await worker.fetch(new Request('https://app.example/api/contacts', { method: 'POST', body: JSON.stringify(ada), headers: { origin, 'cf-access-jwt-assertion': await signed() } }) as never, onlineEnv as never, {} as never)).status
+    expect([await send('https://evil.example'), await send('https://app.example')]).toEqual([403, 201])
   })
   it('refuses changes sent from another website', async () => {
     expect((await call('POST', '/contacts', ada, { origin: 'https://evil.example' })).status).toBe(403)
@@ -428,19 +479,16 @@ describe('locations', () => {
 
 describe('backup and restore', () => {
   const wipe = () => env.DB.batch(['timers', 'payments', 'expenses', 'trips', 'locations', 'time_entries', 'filed_quarters', 'contracts', 'shoots', 'contacts'].map(t => env.DB.prepare(`DELETE FROM ${t}`)))
-  it('the backup key can read, and nothing else', async () => {
+  it('the backup token can read, and nothing else', async () => {
     const s = await newShoot()
     const { body: k } = await attach(s.id)
-    const e = { ...env, LOCAL_USER: undefined, BACKUP_KEY: 'secret' }
-    const as = async (key: string, method: string, path: string, body?: string) =>
-      (await worker.fetch(new Request(url + path, { method, body, headers: { authorization: `Bearer ${key}` } }) as never, e as never, {} as never)).status
-    expect(await as('secret', 'GET', '/data')).toBe(200)
-    expect(await as('secret', 'GET', `/contracts/${k.id}`)).toBe(200)
-    expect(await as('secret', 'POST', '/backups', '{}')).toBe(201)
+    const pass = await signed({ email: undefined, common_name: 'abc.access', sub: '' })
+    const as = async (method: string, path: string, body?: string) => (await online(pass, method, path, body)).status
+    expect(await as('GET', '/data')).toBe(200)
+    expect(await as('GET', `/contracts/${k.id}`)).toBe(200)
+    expect(await as('POST', '/backups', '{}')).toBe(201)
     expect((await data()).lastBackup).toMatchObject({ kind: 'Daily', who: 'Daily backup' })
-    for (const [m, p] of [['GET', '/deleted'], ['DELETE', `/contracts/${k.id}`], ['POST', '/contacts'], ['POST', '/restore'], ['PUT', '/restore/contracts/x']] as const) expect(await as('secret', m, p, m === 'GET' ? undefined : '{}')).toBe(403)
-    for (const bad of ['', 'wrong']) expect(await as(bad, 'GET', '/data')).toBe(403)
-    expect((await worker.fetch(new Request(url + '/data', { headers: { authorization: 'Bearer ' } }) as never, { ...env, BACKUP_KEY: '' } as never, {} as never)).status).toBe(403)
+    for (const [m, p] of [['GET', '/deleted'], ['DELETE', `/contracts/${k.id}`], ['POST', '/contacts'], ['POST', '/restore'], ['PUT', '/restore/contracts/x']] as const) expect(await as(m, p, m === 'GET' ? undefined : '{}')).toBe(403)
   })
   it('brings back every record and contract', async () => {
     const s = await newShoot({ date: '2026-08-15' })

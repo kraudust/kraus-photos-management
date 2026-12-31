@@ -9,6 +9,11 @@ plist="${PLIST_DIR:-$HOME/Library/LaunchAgents}/$name.plist"
 case "${1:-}" in
   on)
     url="${2:-http://localhost:5180}"
+    case "$url" in
+      https://*)
+        security find-generic-password -s photography-backup >/dev/null 2>&1 || {
+          echo "First save the backup token in this Mac's Keychain (see the README)."; exit 1; } ;;
+    esac
     mkdir -p "$home" "$(dirname "$plist")"
     # one self-contained file, kept outside Downloads so macOS lets it run by itself
     npx vite build --config scripts/vite.backup.ts --outDir "$home" --logLevel error
