@@ -13,20 +13,23 @@ export function Shoots() {
   const [adding, setAdding] = useState(false)
   const who = new Map(data.contacts.map(c => [c.id, c]))
   const years = [...new Set(data.shoots.map(s => s.date.slice(0, 4)))].sort().reverse()
-  const list = data.shoots.filter(s => {
+  const places = [...data.locations].sort((a, b) => a.name.localeCompare(b.name))
+  const at = places.find(l => l.id === f.locationId)
+  const list = (at ? books.shootsAt(at.name) : data.shoots).filter(s => {
     const c = who.get(s.contactId)
-    return (!f.status || s.status === f.status) && (!f.type || s.type === f.type) && (!f.year || s.date.startsWith(f.year)) &&
+    return (!f.status || (s.cancelled ? 'Cancelled' : s.status) === f.status) && (!f.type || s.type === f.type) && (!f.year || s.date.startsWith(f.year)) &&
       matches(f.shoots, [s.name, s.place, c ? fullName(c) : '', c?.email ?? ''], [c?.phone ?? ''])
   }).sort(newestFirst)
-  const filtered = f.shoots || f.status || f.type || f.year
+  const filtered = f.shoots || f.status || f.type || f.year || at
   return (
     <>
-      <Head title="Shoots"><button className="btn" onClick={() => saveCsv(exports.shoots(list, filtered ? 'shoots-filtered' : 'shoots'))}>Export</button><button className="btn go" onClick={() => setAdding(true)}>New shoot</button></Head>
+      <Head title="Shoots"><a className="btn" href="#/calendar">Calendar</a><button className="btn" onClick={() => saveCsv(exports.shoots(list, filtered ? 'shoots-filtered' : 'shoots'))}>Export</button><button className="btn go" onClick={() => setAdding(true)}>New shoot</button></Head>
       <div className="filt">
         <input type="search" placeholder="Search shoot, contact or place" aria-label="Search shoots" value={f.shoots} onChange={e => setFilters({ shoots: e.target.value })} />
-        <select aria-label="Status" value={f.status} onChange={e => setFilters({ status: e.target.value })}><option value="">Any status</option>{STATUSES.map(s => <option key={s}>{s}</option>)}</select>
+        <select aria-label="Status" value={f.status} onChange={e => setFilters({ status: e.target.value })}><option value="">Any status</option>{[...STATUSES, 'Cancelled'].map(s => <option key={s}>{s}</option>)}</select>
         <select aria-label="Type" value={f.type} onChange={e => setFilters({ type: e.target.value })}><option value="">Any type</option>{data.types.map(t => <option key={t.name}>{t.name}</option>)}</select>
         <select aria-label="Year" value={f.year} onChange={e => setFilters({ year: e.target.value })}><option value="">All years</option>{years.map(y => <option key={y}>{y}</option>)}</select>
+        <select aria-label="Location" value={at?.id ?? ''} onChange={e => setFilters({ locationId: e.target.value })}><option value="">Any location</option>{places.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
       </div>
       <Table head={['Shoot', 'Contact', 'Date', 'Status', '#Price', '#Owes', '#Time']} empty={filtered ? 'No shoots match.' : 'No shoots yet. Add your first one with New shoot.'}>
         {list.map(s => {
@@ -36,9 +39,9 @@ export function Shoots() {
               <td><a className="link" href={'#/shoots/' + s.id}>{s.name}</a><span className="cell2">{[s.type, s.place].filter(Boolean).join(', ')}</span></td>
               <td>{c && <a className="link" href={'#/contacts/' + c.id}>{fullName(c)}</a>}</td>
               <td style={{ whiteSpace: 'nowrap' }}>{showDate(s.date)}</td>
-              <td><span className={'tag ' + s.status}>{s.status}</span>{s.status !== 'Delivered' && s.dueDate && <span className="cell2" style={{ whiteSpace: 'nowrap' }}>Due {showDate(s.dueDate)}</span>}</td>
+              <td><span className={'tag ' + (s.cancelled ? 'Cancelled' : s.status)}>{s.cancelled ? 'Cancelled' : s.status}</span>{!s.cancelled && s.status !== 'Delivered' && s.dueDate && <span className="cell2" style={{ whiteSpace: 'nowrap' }}>Due {showDate(s.dueDate)}</span>}</td>
               <td className="n">{usd(s.priceCents)}</td>
-              <td className="n">{owes ? <b>{usd(owes)}</b> : 'Paid'}</td>
+              <td className="n">{owes ? <b>{usd(owes)}</b> : s.cancelled ? '' : 'Paid'}</td>
               <td className="n">{mins ? showHours(mins) : <span className="mute">{s.date < TIME_TRACKED_SINCE ? 'Not tracked' : 'None'}</span>}</td>
             </tr>
           )
@@ -60,7 +63,7 @@ export function ShootPage({ id }: { id: string }) {
   const bill = books.money(s), mins = books.minutes(s)
   const oldest = <T extends { date: string }>(l: T[]) => [...l].sort((a, b) => (a.date < b.date ? -1 : 1))
   const time = oldest(books.timeOf(s)), trips = oldest(books.tripsOf(s)), expenses = oldest(books.expensesOf(s))
-  const drive = books.mileageOf(s), asks = s.date <= today() && s.date >= TIME_TRACKED_SINCE
+  const drive = books.mileageOf(s), asks = !s.cancelled && s.date <= today() && s.date >= TIME_TRACKED_SINCE
   const inUse = bill.payments.length + time.length + trips.length + expenses.length > 0 || data.timer?.shootId === s.id
   const close = () => setOpen(null)
   const edit = (what: string, to: typeof open) => <td className="n"><button className="link" aria-label={'Edit ' + what} onClick={() => setOpen(to)}>Edit</button></td>
@@ -69,6 +72,15 @@ export function ShootPage({ id }: { id: string }) {
     try {
       await api('POST', '/shoots/no-mileage', { ids: [s.id], noMileage })
       toast(noMileage ? 'Marked as no mileage.' : "Mileage reminder is back on for this shoot.")
+    } catch (e) {
+      toast((e as Error).message)
+    }
+    await refresh()
+  }
+  const setCancelled = async (cancelled: boolean) => {
+    try {
+      await api('PUT', `/shoots/${s.id}/cancelled`, { cancelled })
+      toast(cancelled ? 'Marked cancelled. Any payments are kept.' : 'The shoot is back on.')
     } catch (e) {
       toast((e as Error).message)
     }
@@ -92,16 +104,18 @@ export function ShootPage({ id }: { id: string }) {
       <Head title={s.name} sub={[s.type, showDate(s.date), s.place].filter(Boolean).join(', ')}>
         {!inUse && <button className="btn" onClick={() => setOpen('delete')}>Delete</button>}
         <button className="btn" onClick={() => setOpen('edit')}>Edit</button>
+        {!s.cancelled && s.status !== 'Delivered' && <button className="btn" onClick={() => void setCancelled(true)}>Mark cancelled</button>}
         {data.timer?.shootId !== s.id && <button className="btn" onClick={() => setOpen('timer')}>Start timer</button>}
         <button className="btn go" onClick={() => setOpen('pay')}>Add payment</button>
       </Head>
-      {s.date >= TIME_TRACKED_SINCE && !s.place.trim() && <div className="ask"><div><b>This shoot needs a location.</b></div><button className="btn" onClick={() => setOpen('place')}>Add location</button></div>}
-      <section className="steps" role="group" aria-label="Status">
+      {s.cancelled && <div className="ask"><div><b>This shoot was cancelled.</b> Nothing more is owed.</div><button className="btn" onClick={() => void setCancelled(false)}>Undo</button></div>}
+      {!s.cancelled && s.date >= TIME_TRACKED_SINCE && !s.place.trim() && <div className="ask"><div><b>This shoot needs a location.</b></div><button className="btn" onClick={() => setOpen('place')}>Add location</button></div>}
+      {!s.cancelled && <section className="steps" role="group" aria-label="Status">
         {STATUSES.map(x => <button key={x} className={x === s.status ? 'on' : ''} aria-pressed={x === s.status} disabled={busy} onClick={() => void setStatus(x)}>{x}</button>)}
-      </section>
+      </section>}
       <div className="figs">
         <Tile value={usd(bill.owes)}>still owed</Tile>
-        {s.status !== 'Delivered' && <Tile value={s.dueDate ? showDate(s.dueDate) : 'Not set'}>delivery due</Tile>}
+        {!s.cancelled && s.status !== 'Delivered' && <Tile value={s.dueDate ? showDate(s.dueDate) : 'Not set'}>delivery due</Tile>}
         <Tile value={mins ? showHours(mins) : 'None'}>total time</Tile>
         <Tile value={mins ? usd(Math.round((bill.earned * 60) / mins)) : 'Not yet'}>per hour{bill.owes > 0 || s.status !== 'Delivered' ? ' so far' : ''}</Tile>
       </div>
@@ -113,8 +127,8 @@ export function ShootPage({ id }: { id: string }) {
               {bill.payments.flatMap(p => {
                 const e = edit(`payment on ${showDate(p.date)}`, { pay: p })
                 return [
-                  p.part > 0 && <tr key={p.id}><td>{showDate(p.date)}</td><td>Payment{p.tip > 0 && <span className="mute"> ({usd(p.amountCents)} received)</span>}{p.note && <span className="cell2">{p.note}</span>}</td><td className="n">{usd(p.part)}</td>{e}</tr>,
-                  p.tip > 0 && <tr key={p.id + 'tip'} className="tip"><td>{showDate(p.date)}</td><td><b>Tip</b>, no sales tax{!p.part && p.note && <span className="cell2">{p.note}</span>}</td><td className="n"><b>{usd(p.tip)}</b></td>{p.part ? <td /> : e}</tr>,
+                  p.part !== 0 && <tr key={p.id}><td>{showDate(p.date)}</td><td>{p.part < 0 ? 'Refund' : 'Payment'}{p.tip > 0 && <span className="mute"> ({usd(p.amountCents)} received)</span>}{p.note && <span className="cell2">{p.note}</span>}</td><td className="n">{usd(p.part)}</td>{e}</tr>,
+                  p.tip !== 0 && <tr key={p.id + 'tip'} className="tip"><td>{showDate(p.date)}</td><td><b>{p.tip < 0 ? 'Tip refunded' : 'Tip'}</b>, no sales tax{!p.part && p.note && <span className="cell2">{p.note}</span>}</td><td className="n"><b>{usd(p.tip)}</b></td>{p.part ? <td /> : e}</tr>,
                 ]
               })}
               {!bill.payments.length && <tr><td>No payments yet.</td></tr>}
@@ -122,7 +136,7 @@ export function ShootPage({ id }: { id: string }) {
           </section>
           <section>
             <div className="head sub"><h2>Time</h2><button className="btn sm" onClick={() => setOpen('time')}>Add time</button></div>
-            {s.date <= today() && s.date >= TIME_TRACKED_SINCE && !s.timeUnknown && !books.minutes(s, 'Photoshoot') && <p className="err" style={{ marginBottom: 10 }}>Photoshoot time is missing.</p>}
+            {asks && !s.timeUnknown && !books.minutes(s, 'Photoshoot') && <p className="err" style={{ marginBottom: 10 }}>Photoshoot time is missing.</p>}
             <Bars rows={TIME_TYPES.map(t => ({ name: t, value: books.minutes(s, t), text: showHours(books.minutes(s, t)) })).filter(t => t.value)} />
             <table style={{ marginTop: 10 }}><tbody>
               {time.map(t => <tr key={t.id}><td>{showDate(t.date)}</td><td>{t.type}</td><td className="n">{showHours(t.minutes)}</td>{edit(`${t.type} on ${showDate(t.date)}`, { time: t })}</tr>)}

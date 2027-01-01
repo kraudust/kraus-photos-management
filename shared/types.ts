@@ -35,6 +35,7 @@ export interface ShootInput {
 export interface Shoot extends ShootInput, Saved {
   timeUnknown: boolean
   noMileage: boolean
+  cancelled: boolean
 }
 
 export interface Contract {
@@ -45,6 +46,7 @@ export interface Contract {
   createdAt: string
 }
 
+/** A refund is a payment with a negative amount. */
 export interface PaymentInput { shootId: string; date: string; amountCents: number; note: string }
 export interface Payment extends PaymentInput, Saved { createdAt: string }
 

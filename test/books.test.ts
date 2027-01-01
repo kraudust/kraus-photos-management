@@ -8,7 +8,7 @@ import { unzip, zip } from '../shared/zip.ts'
 const rate = { startsOn: '2000-01-01', stateBp: 610, cityBp: 250 }
 const mileageRates = ([['2021-01-01', 560], ['2022-01-01', 585], ['2022-07-01', 625], ['2023-01-01', 655], ['2024-01-01', 670], ['2025-01-01', 700], ['2026-01-01', 725], ['2026-07-01', 760], ['2027-01-01', 765]] as const)
   .map(([startsOn, tenthCents]) => ({ startsOn, tenthCents }))
-const shoot = (o: Partial<Shoot> = {}): Shoot => ({ id: 's', contactId: 'c', name: 'Okafor family', type: 'Family', date: '2026-08-15', dueDate: '', place: '', priceCents: 45000, status: 'Delivered', timeUnknown: false, noMileage: false, version: 1, ...o })
+const shoot = (o: Partial<Shoot> = {}): Shoot => ({ id: 's', contactId: 'c', name: 'Okafor family', type: 'Family', date: '2026-08-15', dueDate: '', place: '', priceCents: 45000, status: 'Delivered', timeUnknown: false, noMileage: false, cancelled: false, version: 1, ...o })
 let n = 0
 const pay = (date: string, amountCents: number, o: Partial<Payment> = {}): Payment => ({ id: 'p' + ++n, shootId: 's', date, amountCents, note: '', createdAt: `2026-01-01T00:00:${String(n).padStart(2, '0')}Z`, version: 1, ...o })
 const records = (o: Partial<Records> = {}): Records => ({
@@ -25,6 +25,13 @@ describe('tips', () => {
   })
   it('goes by date, however the payments were entered', () => {
     expect(parts(pay('2026-08-15', 45000), pay('2026-07-20', 5000))).toEqual([[5000, 0], [43870, 1130]])
+  })
+  it('takes refunds out of any tip, then off what was paid', () => {
+    expect(parts(pay('2026-08-15', 49870), pay('2026-08-20', -3000))).toEqual([[48870, 1000], [-2000, -1000]])
+    const s = shoot(), paid = [pay('2026-07-20', 5000), pay('2026-08-15', 43870), pay('2026-10-02', -43870)]
+    const b = makeBooks(records({ shoots: [s], payments: paid }))
+    expect([b.money(s).paid, b.money(s).owes, b.money({ ...s, cancelled: true }).owes]).toEqual([5000, 43870, 0])
+    expect(b.quarter('2026-Q3').collected + b.quarter('2026-Q4').collected).toBe(5000)
   })
 })
 

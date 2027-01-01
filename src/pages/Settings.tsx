@@ -7,7 +7,7 @@ import { Confirm, DateInput, Dialog, Form, Head, showDate, Table } from '../ui.t
 
 const FIELDS: Record<string, string> = {
   first: 'first name', last: 'last name', onEmailList: 'email list', contactId: 'client', priceCents: 'price',
-  amountCents: 'amount', milesX100: 'miles', shootId: 'shoot', minutes: 'time', what: 'description', dueDate: 'delivery due date', deliveryWeeks: 'delivery time', timeUnknown: 'time not tracked', noMileage: 'mileage reminder',
+  amountCents: 'amount', milesX100: 'miles', shootId: 'shoot', minutes: 'time', what: 'description', dueDate: 'delivery due date', deliveryWeeks: 'delivery time', timeUnknown: 'time not tracked', noMileage: 'mileage reminder', cancelled: 'cancelled',
 }
 
 const newestRate = <T extends { startsOn: string }>(l: T[]) => [...l].sort((a, b) => (a.startsOn < b.startsOn ? 1 : -1))
@@ -17,7 +17,7 @@ export function Settings() {
   const [deleted, setDeleted] = useState<Deleted[]>()
   const [changes, setChanges] = useState<Change[]>()
   const [problem, setProblem] = useState('')
-  const [editing, setEditing] = useState<ShootType>()
+  const [editing, setEditing] = useState<ShootType | 'new'>()
   const [adding, setAdding] = useState<'tax' | 'mileage'>()
   const [removing, setRemoving] = useState<{ path: string; label: string }>()
   const load = useCallback(async () => {
@@ -46,8 +46,8 @@ export function Settings() {
       <Head title="Settings" />
       <Appearance />
       <section>
-        <h2>Usual price and delivery</h2>
-        <p className="mute" style={{ marginBottom: 8 }}>These fill in the price and delivery due date on a new shoot. Changing one doesn't affect shoots you already have.</p>
+        <div className="head sub"><h2>Shoot types</h2><button className="btn sm" onClick={() => setEditing('new')}>Add new type</button></div>
+        <p className="mute" style={{ marginBottom: 8 }}>The usual price and delivery fill in on a new shoot. Changing one doesn't affect shoots you already have.</p>
         <Table head={['Type', '#Price before sales tax', '#Delivery after shoot', '']} empty="">
           {data.types.map(t => <tr key={t.name}><td>{t.name}</td><td className="n">{usd(t.priceCents)}</td><td className="n">{showDays(t.deliveryWeeks * 7)}</td><td className="n"><button className="link" aria-label={'Edit price and delivery for ' + t.name} onClick={() => setEditing(t)}>Edit</button></td></tr>)}
         </Table>
@@ -99,7 +99,7 @@ export function Settings() {
         setRemoving(undefined)
         toast('Rate removed.')
       }}><p>This removes {removing.label}. Anything dated after that goes back to the rate before it.</p></Confirm>}
-      {editing && <PriceForm type={editing} onClose={() => setEditing(undefined)} />}
+      {editing && <TypeForm type={editing === 'new' ? undefined : editing} onClose={() => setEditing(undefined)} />}
     </>
   )
 }
@@ -123,21 +123,25 @@ function Appearance() {
   )
 }
 
-function PriceForm({ type, onClose }: { type: ShootType; onClose: () => void }) {
+function TypeForm({ type, onClose }: { type?: ShootType; onClose: () => void }) {
   const { refresh, toast } = useApp()
-  const [v, set] = useState((type.priceCents / 100).toFixed(2))
-  const [weeks, setWeeks] = useState(String(type.deliveryWeeks))
+  const [v, set] = useState(type ? (type.priceCents / 100).toFixed(2) : '')
+  const [name, setName] = useState('')
+  const [weeks, setWeeks] = useState(type ? String(type.deliveryWeeks) : '')
   const save = async () => {
     const priceCents = parseMoney(v)
     if (priceCents === null) throw new Error('Enter the price as a number, such as 450 or 450.00.')
-    await api('PUT', '/types/' + encodeURIComponent(type.name), { priceCents, deliveryWeeks: Number(weeks) })
+    const usual = { priceCents, deliveryWeeks: Number(weeks) }
+    await (type ? api('PUT', '/types/' + encodeURIComponent(type.name), usual) : api('POST', '/types', { name, ...usual }))
     await refresh()
     onClose()
-    toast('Saved.')
+    toast(type ? 'Saved.' : 'Type added.')
   }
   return (
-    <Dialog title={`Usual ${type.name.toLowerCase()} price and delivery`} onClose={onClose}>
-      <Form save={save} onClose={onClose}><label>Price before sales tax<input autoFocus required inputMode="decimal" value={v} onChange={e => set(e.target.value)} /></label>
+    <Dialog title={type ? `Usual ${type.name.toLowerCase()} price and delivery` : 'New shoot type'} onClose={onClose}>
+      <Form save={save} onClose={onClose}>
+        {!type && <label>Type<input autoFocus required maxLength={50} autoComplete="off" value={name} placeholder="Newborn" onChange={e => setName(e.target.value)} /></label>}
+        <label>Price before sales tax<input autoFocus={!!type} required inputMode="decimal" value={v} onChange={e => set(e.target.value)} /></label>
         <label>Weeks from shoot to delivery<input type="number" required min="1" max="104" step="1" value={weeks} onChange={e => setWeeks(e.target.value)} /></label></Form>
     </Dialog>
   )

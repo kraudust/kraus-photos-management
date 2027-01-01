@@ -35,7 +35,7 @@ export function makeExports(d: Records, b: Books) {
       ['Date', 'Shoot', 'Contact', 'Email', 'Phone', 'Type', 'Place', 'Status', 'Delivery due', 'Session price', 'Sales tax', 'Client pays', 'Paid', 'Owes', 'Tips', 'Hours', 'Miles', 'Expenses', 'Contract'],
       ...oldest(list).map((s): Row => {
         const c = b.contact(s.contactId), $ = b.money(s), mins = b.minutes(s)
-        return [s.date, s.name, c ? fullName(c) : '', c?.email ?? '', c?.phone ?? '', s.type, s.place, s.status, s.dueDate, m($.price), m($.tax), m($.total), m($.paid), m($.owes), m($.tips),
+        return [s.date, s.name, c ? fullName(c) : '', c?.email ?? '', c?.phone ?? '', s.type, s.place, s.cancelled ? 'Cancelled' : s.status, s.dueDate, m($.price), m($.tax), m($.total), m($.paid), m($.owes), m($.tips),
           mins || s.date >= TIME_TRACKED_SINCE ? h(mins) : '', m(b.tripsOf(s).reduce((a, t) => a + t.milesX100, 0)), m(b.expensesOf(s).reduce((a, x) => a + x.amountCents, 0)),
           d.contracts.some(k => k.shootId === s.id) ? 'Yes' : 'No']
       })]),
@@ -129,6 +129,7 @@ export function readBackup(files: Map<string, Uint8Array<ArrayBuffer>>) {
   // backups made before these existed
   r.records.locations ??= []
   for (const s of r.records.shoots) s.noMileage ??= false
+  for (const s of r.records.shoots) s.cancelled ??= false
   for (const s of r.records.shoots) s.dueDate ??= ''
   for (const t of r.records.types) t.deliveryWeeks ??= 3
   for (const c of r.records.contacts) c.phone = formatPhone(c.phone)

@@ -15,7 +15,7 @@ interface State {
   filters: Filters
   setFilters: (f: Partial<Filters>) => void
 }
-const blank = { shoots: '', status: '', type: '', year: '', contacts: '', bookYear: '' }
+const blank = { shoots: '', status: '', type: '', year: '', locationId: '', contacts: '', bookYear: '', calendarYear: '' }
 type Filters = typeof blank
 
 const Ctx = createContext<State | null>(null)

@@ -2,7 +2,7 @@
 import { Hono } from 'hono'
 import { showHours, showMiles, usd } from '../shared/logic.ts'
 import type { Expense, ExpenseInput, Payment, PaymentInput, TimeEntry, TimeInput, Timer, Trip, TripInput } from '../shared/types.ts'
-import { type App, Conflict, type Ctx, getShoot, guardFiled, log, NotFound, now, PAYMENT, rememberPlace, save } from './core.ts'
+import { type App, Conflict, type Ctx, getShoot, guardPayments, log, NotFound, now, PAYMENT, rememberPlace, save } from './core.ts'
 import { asObject, dateOf, expenseInput, Invalid, paymentInput, timeInput, timeType, tripInput, version, whole } from './validate.ts'
 
 type Input = PaymentInput | ExpenseInput | TripInput | TimeInput
@@ -72,7 +72,7 @@ entries.post(PATH, async c => {
   const id = crypto.randomUUID(), createdAt = now()
   const extra: Record<string, string> = e.kind === 'time' ? { person: c.get('user'), source: 'Typed in' } : {}
   const row = { id, ...input, ...extra, version: 1, ...(e.kind === 'payment' && { createdAt }) } as Row
-  if (e.kind === 'payment') await guardFiled(c, [{ shoot: shoot!, change: l => [...l, row as Payment] }])
+  if (e.kind === 'payment') await guardPayments(c, [{ shoot: shoot!, change: l => [...l, row as Payment] }])
   const keys = Object.keys(e.columns)
   await save(c, c.env.DB.prepare(
     `INSERT INTO ${e.table} (id, created_at, ${[...keys.map(k => e.columns[k]), ...Object.keys(extra)].join(', ')})
@@ -93,7 +93,7 @@ entries.put(`${PATH}/:id`, async c => {
   const after = { ...before, ...input, version: v + 1 } as Row
   if (e.kind === 'payment') {
     const p = after as Payment
-    await guardFiled(c, before.shootId === p.shootId
+    await guardPayments(c, before.shootId === p.shootId
       ? [{ shoot: shoot!, change: l => l.map(x => (x.id === p.id ? p : x)) }]
       : [{ shoot: await getShoot(c.env.DB, before.shootId!), change: l => l.filter(x => x.id !== p.id) }, { shoot: shoot!, change: l => [...l, p] }])
   }
@@ -110,7 +110,7 @@ entries.delete(`${PATH}/:id`, async c => {
   const e = ENTRIES[c.req.param('entry')]!
   const before = await read(c, e)
   const shoot = await shootFor(c, before)
-  if (e.kind === 'payment') await guardFiled(c, [{ shoot: shoot!, change: l => l.filter(x => x.id !== before.id) }])
+  if (e.kind === 'payment') await guardPayments(c, [{ shoot: shoot!, change: l => l.filter(x => x.id !== before.id) }])
   await save(c, c.env.DB.prepare(`UPDATE ${e.table} SET deleted_at = ?, version = version + 1 WHERE id = ? AND deleted_at IS NULL`).bind(now(), before.id),
     { action: 'deleted', kind: e.kind, id: before.id, label: labelOf(e, before, shoot), before })
   return c.body(null, 204)

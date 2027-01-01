@@ -13,6 +13,7 @@
     "deploy": "npm test && vite build && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "backup": "node scripts/backup.ts",
     "daily-backup": "sh scripts/daily-backup.sh",
+    "import-copy": "wrangler d1 migrations apply DB --local --persist-to ~/kraus_photos_management_import/app && vite build && wrangler dev --port 5182 --ip localhost --persist-to ~/kraus_photos_management_import/app",
     "empty-copy": "rm -rf .wrangler/empty-copy && wrangler d1 migrations apply DB --local --persist-to .wrangler/empty-copy && vite build && wrangler dev --port 5181 --ip localhost --persist-to .wrangler/empty-copy"
   },
   "dependencies": {

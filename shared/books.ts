@@ -29,13 +29,16 @@ export interface SplitPayment extends Payment {
 const byDate = (a: Payment, b: Payment) =>
   a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.createdAt !== b.createdAt ? (a.createdAt < b.createdAt ? -1 : 1) : a.id < b.id ? -1 : 1
 
-/** Payments pay down what is owed, oldest first. Whatever is left over is a tip. */
+/** Payments pay down what is owed, oldest first. Whatever is left over is a tip. Refunds come out of any tip first. */
 export function splitPayments(shoot: Pick<Shoot, 'priceCents' | 'date'>, payments: Payment[], rates: TaxRate[]): SplitPayment[] {
   let owed = charge(shoot.priceCents, shoot.date, rates).total
+  let tips = 0
   return [...payments].sort(byDate).map(p => {
-    const part = Math.min(owed, p.amountCents)
+    const part = p.amountCents < 0 ? Math.min(0, p.amountCents + tips) : Math.min(owed, p.amountCents)
+    const tip = p.amountCents - part
     owed -= part
-    return { ...p, part, tip: p.amountCents - part }
+    tips += tip
+    return { ...p, part, tip }
   })
 }
 
@@ -126,14 +129,14 @@ export function makeBooks(d: Records) {
     const tips = sum(list, p => p.tip)
     const rate = rateOn(s.date, d.taxRates)
     const kept = paid === bill.total ? s.priceCents : divRound(paid * 10000, 10000 + rate.stateBp + rate.cityBp)
-    return { ...bill, payments: list, paid, tips, owes: bill.total - paid, earned: kept + tips }
+    return { ...bill, payments: list, paid, tips, owes: s.cancelled ? 0 : bill.total - paid, earned: kept + tips }
   }
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
   const locationAt = (place: string) => d.locations.find(l => same(l.name, place))
   const shootsAt = (place: string) => d.shoots.filter(s => same(s.place, place))
 
   /** Minis on the same day at the same place share one drive, so only one of them needs mileage. */
-  const sharesDrive = (s: Shoot) => (s.type === 'Mini' ? d.shoots.filter(x => x.type === 'Mini' && x.date === s.date && same(x.place, s.place)) : [s])
+  const sharesDrive = (s: Shoot) => (s.type === 'Mini' ? d.shoots.filter(x => x.type === 'Mini' && !x.cancelled && x.date === s.date && same(x.place, s.place)) : [s])
   const drove = (s: Shoot) => (trips.get(s.id)?.length ?? 0) > 0
   const mileageOf = (s: Shoot): { state: 'logged' | 'not needed' | 'missing' } | { state: 'shared'; with: Shoot } => {
     if (drove(s)) return { state: 'logged' }
@@ -144,7 +147,7 @@ export function makeBooks(d: Records) {
   /** Drives with no mileage yet, newest first. Each is one shoot, or all the minis from one outing. */
   const missingMileage = (today: string) => {
     const seen = new Set<string>()
-    return d.shoots.filter(s => s.date <= today && s.date >= TIME_TRACKED_SINCE).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.name < b.name ? -1 : 1)).flatMap(s => {
+    return d.shoots.filter(s => !s.cancelled && s.date <= today && s.date >= TIME_TRACKED_SINCE).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.name < b.name ? -1 : 1)).flatMap(s => {
       if (seen.has(s.id) || mileageOf(s).state !== 'missing') return []
       const group = sharesDrive(s).filter(x => mileageOf(x).state === 'missing').sort((a, b) => (a.name < b.name ? -1 : 1))
       for (const x of group) seen.add(x.id)
@@ -201,7 +204,7 @@ export function makeBooks(d: Records) {
 
   /** Income divided by hours, for delivered shoots that have hours. */
   const hourly = (y: string) => {
-    const done = d.shoots.filter(s => s.status === 'Delivered' && inYear(y)(s) && minutes(s) > 0)
+    const done = d.shoots.filter(s => s.status === 'Delivered' && !s.cancelled && inYear(y)(s) && minutes(s) > 0)
     const total = (name: string, list: Shoot[]) => {
       const mins = sum(list, s => minutes(s)), earned = sum(list, s => money(s).earned)
       return { name, shoots: list.length, minutes: mins, earned, perHour: mins ? Math.round((earned * 60) / mins) : 0 }

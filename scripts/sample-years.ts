@@ -25,14 +25,14 @@ const contacts: Contact[] = `Hannah Aldridge,Marcus Bellamy,Priya Chandran,Olivi
 const PLACES = ([['Sabino Canyon', 2510, '32.32777, -110.79836'], ['Reid Park', 1730, '32.21019, -110.92228'], ['Botanical Gardens', 1340, '32.24839, -110.90861'], ['Saguaro National Park', 4120, '32.18006, -110.73580']] as const)
 const locations: Location[] = PLACES.map(([name, milesX100, address]) => ({ id: id(), name, milesX100, address, version: 1 }))
 
-const PRICES: Record<string, number[]> = { Mini: [95, 105, 115, 125, 135], Family: [300, 325, 375, 400, 450], Senior: [225, 240, 260, 275, 300], Couple: [250, 275, 300, 325, 350], Wedding: [1600, 1800, 2000, 2200, 2600] }
+const PRICES: Record<string, number[]> = { Mini: [95, 105, 115, 125, 135], Family: [300, 325, 375, 400, 450], Portrait: [225, 240, 260, 275, 300], Couple: [250, 275, 300, 325, 350], Wedding: [1600, 1800, 2000, 2200, 2600] }
 const shoots: Shoot[] = [], payments: Payment[] = [], trips: Trip[] = [], time: TimeEntry[] = [], expenses: Expense[] = []
 const at = '2026-12-31T00:00:00.000Z'
 
 function add(c: Contact, type: string, date: string, place: readonly [string, number, string] | null, o: { drive?: boolean; booked?: boolean } = {}) {
   const priceCents = PRICES[type]![Math.min(4, Number(date.slice(0, 4)) - 2022)]! * 100
   const weeks = WEEKS[type] ?? 3
-  const s: Shoot = { id: id(), contactId: c.id, name: `${c.last} ${type}`, type, date, dueDate: addDays(date, weeks * 7), place: place?.[0] ?? '', priceCents, status: o.booked ? 'Booked' : 'Delivered', timeUnknown: false, noMileage: false, version: 1 }
+  const s: Shoot = { id: id(), contactId: c.id, name: `${c.last} ${type}`, type, date, dueDate: addDays(date, weeks * 7), place: place?.[0] ?? '', priceCents, status: o.booked ? 'Booked' : 'Delivered', timeUnknown: false, noMileage: false, cancelled: false, version: 1 }
   shoots.push(s)
   const pay = (day: string, amountCents: number, note = '') => payments.push({ id: id(), shootId: s.id, date: day, amountCents, note, createdAt: at, version: 1 })
   const total = charge(priceCents, date, taxRates).total, deposit = type === 'Wedding' ? 50000 : 5000
@@ -44,7 +44,7 @@ function add(c: Contact, type: string, date: string, place: readonly [string, nu
   if (place && o.drive !== false) trips.push({ id: id(), shootId: s.id, date, place: place[0], milesX100: place[1], version: 1 })
   if (date >= '2026-01-01') {
     const log = (t: TimeEntry['type'], day: string, minutes: number) => time.push({ id: id(), shootId: s.id, date: day, type: t, minutes, person: 'This Mac', source: t === 'Photoshoot' ? 'Typed in' : 'Timer', version: 1 })
-    const [shot, edit] = ({ Mini: [30, 95], Wedding: [480, 1100], Senior: [90, 200] } as Record<string, [number, number]>)[type] ?? [90, 240]
+    const [shot, edit] = ({ Mini: [30, 95], Wedding: [480, 1100], Portrait: [90, 200] } as Record<string, [number, number]>)[type] ?? [90, 240]
     log('Photoshoot', date, shot + between(-5, 20))
     log('Editing', addDays(date, between(2, 5)), Math.round(edit * 0.6) + between(-10, 30))
     log(rnd() < 0.3 ? 'TV Editing' : 'Editing', addDays(date, between(6, 11)), Math.round(edit * 0.4) + between(-10, 20))
@@ -55,8 +55,8 @@ function add(c: Contact, type: string, date: string, place: readonly [string, nu
 for (let y = 2022; y <= 2026; y++) {
   const fresh = contacts.slice((y - 2022) * 9, (y - 2021) * 9), back = contacts.slice(0, (y - 2022) * 9)
   const day = (month: number) => `${y}-${String(month).padStart(2, '0')}-${String(between(1, 28)).padStart(2, '0')}`
-  fresh.slice(0, 6).forEach((c, i) => add(c, ['Family', 'Senior', 'Couple', 'Family', 'Wedding', 'Family'][i]!, day([2, 4, 5, 6, 9, 10][i]!), pick(PLACES)))
-  for (const month of [3, 5, 8, 10, 11]) if (back.length) add(pick(back), pick(['Family', 'Family', 'Senior', 'Couple']), day(month), pick(PLACES))
+  fresh.slice(0, 6).forEach((c, i) => add(c, ['Family', 'Portrait', 'Couple', 'Family', 'Wedding', 'Family'][i]!, day([2, 4, 5, 6, 9, 10][i]!), pick(PLACES)))
+  for (const month of [3, 5, 8, 10, 11]) if (back.length) add(pick(back), pick(['Family', 'Family', 'Portrait', 'Couple']), day(month), pick(PLACES))
   // one day of fall minis, which share one drive
   const mini = day(11), spot = pick(PLACES)
   const guests = [...new Set([...fresh.slice(6), ...(back.length ? [pick(back), pick(back)] : [])])]
@@ -72,7 +72,7 @@ for (let y = 2022; y <= 2026; y++) {
 }
 // a few bookings ahead, one with no location yet
 add(contacts[3]!, 'Family', '2027-02-13', PLACES[0], { booked: true })
-add(contacts[20]!, 'Senior', '2027-03-20', PLACES[1], { booked: true })
+add(contacts[20]!, 'Portrait', '2027-03-20', PLACES[1], { booked: true })
 add(contacts[41]!, 'Couple', '2027-04-10', null, { booked: true })
 
 export const paymentsAdded = payments, shootsAdded = shoots

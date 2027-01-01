@@ -1,6 +1,6 @@
 import type { Contact, Shoot, TaxRate } from './types.ts'
 
-/** Whole-number division, rounding halves up. Both numbers must be 0 or more. */
+/** Whole-number division, rounding halves up. d must be more than 0. */
 export const divRound = (n: number, d: number) => Math.floor((2 * n + d) / (2 * d))
 
 export function rateOn(date: string, rates: TaxRate[]): TaxRate {

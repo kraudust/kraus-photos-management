@@ -140,7 +140,7 @@ describe('shoots', () => {
   it('adds one for an existing client', async () => {
     const c = await addContact()
     const s = await addShoot(c.id)
-    expect((await data()).shoots).toEqual([{ ...family, id: s.id, contactId: c.id, status: 'Booked', timeUnknown: false, noMileage: false, version: 1 }])
+    expect((await data()).shoots).toEqual([{ ...family, id: s.id, contactId: c.id, status: 'Booked', timeUnknown: false, noMileage: false, cancelled: false, version: 1 }])
   })
   it('adds the client at the same time', async () => {
     const r = await call<Shoot>('POST', '/shoots', { ...family, newContact: ada })
@@ -261,12 +261,44 @@ it('changes a default price without touching existing shoots', async () => {
   await call('PUT', '/types/Family', { priceCents: 45000, deliveryWeeks: 3 })
 })
 
+it('adds a shoot type that new shoots can use', async () => {
+  const type = { name: ' Newborn 50/50% ', priceCents: 12300, deliveryWeeks: 4 }
+  expect(await call('POST', '/types', type)).toMatchObject({ status: 201, body: { ...type, name: 'Newborn 50/50%' } })
+  expect((await data()).types.find(t => t.name.startsWith('Newborn'))).toEqual({ ...type, name: 'Newborn 50/50%' })
+  const contact = await addContact()
+  expect((await addShoot(contact.id, { type: 'Newborn 50/50%' })).type).toBe('Newborn 50/50%')
+  expect((await call('PUT', '/types/' + encodeURIComponent('Newborn 50/50%'), { priceCents: 20000, deliveryWeeks: 6 })).status).toBe(200)
+  expect((await data()).types.find(t => t.name.startsWith('Newborn'))).toMatchObject({ priceCents: 20000, deliveryWeeks: 6 })
+  for (const name of ['newborn 50/50%', 'FAMILY']) expect((await call('POST', '/types', { ...type, name })).status).toBe(409)
+  for (const o of [{ name: ' ' }, { name: 'x'.repeat(51) }, { priceCents: -1 }, { deliveryWeeks: 0 }]) expect((await call('POST', '/types', { ...type, name: 'Other', ...o })).status).toBe(400)
+  await env.DB.batch([env.DB.prepare('DELETE FROM shoots'), env.DB.prepare("DELETE FROM shoot_types WHERE name LIKE 'Newborn%'")])
+})
+
+it('has Portrait in place of Senior, and lists types by name', async () => {
+  expect((await data()).types.map(t => t.name)).toEqual(['Couple', 'Family', 'Mini', 'Portrait', 'Wedding'])
+})
+
 const newShoot = async (o: Partial<Shoot> & { newLocation?: object } = {}) => addShoot((await addContact({ allowDuplicate: true })).id, { ...(o.date && { dueDate: '' }), ...o })
 const addPay = (shootId: string, date: string, amountCents: number) => call<Payment>('POST', '/payments', { shootId, date, amountCents, note: '' })
 const file = async (quarter: string, collectedCents: number, tipsCents = 0, o = {}) =>
   call('POST', '/filed', { quarter, filedOn: '2026-10-13', collectedCents, tipsCents, grossCents: 45000, taxCents: 3870, ...o })
 
 describe('payments, expenses and mileage', () => {
+  it('takes refunds, but never more than was paid, and carries them through a backup', async () => {
+    const s = await addShoot((await addContact()).id)
+    const pay = { shootId: s.id, date: '2026-10-24', note: '' }
+    const p = (await call<Payment>('POST', '/payments', { ...pay, amountCents: 14661 })).body
+    expect((await call('POST', '/payments', { ...pay, amountCents: -14662 })).status).toBe(400)
+    expect((await call('POST', '/payments', { ...pay, amountCents: -9661 })).status).toBe(201)
+    expect((await call('DELETE', `/payments/${p.id}`)).status).toBe(400)
+    expect((await call<Shoot>('PUT', `/shoots/${s.id}/cancelled`, { cancelled: true })).body).toMatchObject({ cancelled: true, version: 2 })
+    expect((await call('PUT', `/shoots/${s.id}/cancelled`, {})).status).toBe(400)
+    const before = await data()
+    expect(before.shoots[0]!.cancelled).toBe(true)
+    await env.DB.batch(['payments', 'shoots', 'contacts'].map(t => env.DB.prepare(`DELETE FROM ${t}`)))
+    expect((await call('POST', '/restore', before)).status).toBe(201)
+    expect(await data()).toMatchObject({ shoots: before.shoots, payments: before.payments })
+  })
   it('saves, edits, deletes and restores each kind', async () => {
     const s = await newShoot()
     const p = (await addPay(s.id, '2026-08-15', 5000)).body

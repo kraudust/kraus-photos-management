@@ -46,11 +46,18 @@ function shootId(b: Body) {
   return b.shootId
 }
 
+/** A refund is a negative payment. */
+function received(v: unknown) {
+  const n = whole(v, -10_000_000, 10_000_000, 'Enter an amount between $0.01 and $100,000.')
+  if (!n) throw new Invalid('Enter an amount between $0.01 and $100,000.')
+  return n
+}
+
 export function paymentInput(v: unknown): PaymentInput {
   const b = asObject(v)
   const id = shootId(b)
   if (!id) throw new Invalid('Pick a shoot.')
-  return { shootId: id, date: dateOf(b), amountCents: amount(b.amountCents), note: text(b, 'note', 'Note', 500) }
+  return { shootId: id, date: dateOf(b), amountCents: received(b.amountCents), note: text(b, 'note', 'Note', 500) }
 }
 
 export function expenseInput(v: unknown): ExpenseInput {

@@ -91,7 +91,8 @@ export function PaymentForm({ payment, shootId, onClose }: { payment?: Payment; 
   const owes = (id: Picked) => { const s = books.shoot(id ?? null); return s ? books.money(s).owes : 0 }
   const show = (c: number) => (c > 0 ? (c / 100).toFixed(2) : '')
   const [shoot, setShoot] = useState<Picked>(first)
-  const [amount, setAmount] = useState(payment ? show(payment.amountCents) : show(owes(first)))
+  const [amount, setAmount] = useState(payment ? show(Math.abs(payment.amountCents)) : show(owes(first)))
+  const [refund, setRefund] = useState((payment?.amountCents ?? 0) < 0)
   const [typed, setTyped] = useState(!!payment)
   const [date, setDate] = useState(payment?.date ?? today())
   const [note, setNote] = useState(payment?.note ?? '')
@@ -104,21 +105,23 @@ export function PaymentForm({ payment, shootId, onClose }: { payment?: Payment; 
   const others = s ? books.money(s).payments.filter(p => p.id !== payment?.id).reduce((a, p) => a + p.amountCents, 0) : 0
   const left = s ? Math.max(0, books.money(s).total - others) : 0
   const locked = [date, payment?.date].find(d => d && isDate(d) && books.filed.has(quarterOf(d)))
-  const tip = cents === null ? 0 : Math.max(0, cents - left)
+  const tip = cents === null || refund ? 0 : Math.max(0, cents - left)
   return (
     <Dialog title={payment ? 'Edit payment' : 'Add payment'} onClose={onClose}>
       <Form onClose={onClose} extra={extra} save={async () => {
         const id = needShoot(shoot)
         if (!cents) throw new Error('Enter the amount as a number, such as 146.61.')
-        await save({ shootId: id, date, amountCents: cents, note }, tip ? `Payment saved with a ${usd(tip)} tip.` : 'Payment saved.')
+        await save({ shootId: id, date, amountCents: refund ? -cents : cents, note }, refund ? 'Refund saved.' : tip ? `Payment saved with a ${usd(tip)} tip.` : 'Payment saved.')
       }}>
         <ShootPicker value={shoot} suggest={suggest} onChange={id => { setShoot(id); if (!typed) setAmount(show(owes(id))) }} />
         <div className="pair">
-          <label>Amount received<input required inputMode="decimal" autoComplete="off" value={amount} onChange={e => { setTyped(true); setAmount(e.target.value) }} /></label>
+          <label>{refund ? 'Amount refunded' : 'Amount received'}<input required inputMode="decimal" autoComplete="off" value={amount} onChange={e => { setTyped(true); setAmount(e.target.value) }} /></label>
           <DateField value={date} set={setDate} />
         </div>
         <label><span>Note <span className="opt">(optional)</span></span><input maxLength={500} autoComplete="off" value={note} onChange={e => setNote(e.target.value)} /></label>
+        <label className="chk"><input type="checkbox" checked={refund} onChange={e => { setRefund(e.target.checked); if (!typed) setAmount(e.target.checked ? '' : show(owes(shoot))) }} />This is a refund to the client</label>
         {locked ? <p className="err">Sales tax for {quarterName(quarterOf(locked))} is already filed. Changes to its payments need that quarter unlocked on the Taxes page.</p>
+          : s && refund ? <p className="note">This is taken off what they paid, and off the sales tax for {quarterName(quarterOf(isDate(date) ? date : today()))}. If they won't be paying the rest, mark the shoot cancelled or lower its price.</p>
           : s && cents !== null && cents > 0 && (
             <p className={'note' + (tip ? ' t' : '')}>
               {tip ? <><b>{left > 0 ? `${usd(cents - tip)} payment and ` : ''}{usd(tip)} tip.</b> The tip is recorded on its own line with no sales tax.</>

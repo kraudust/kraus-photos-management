@@ -107,7 +107,7 @@ export function ContactPage({ id }: { id: string }) {
               <tr key={s.id}>
                 <td><a className="link" href={'#/shoots/' + s.id}>{s.name}</a><span className="cell2">{[s.type, s.place].filter(Boolean).join(', ')}</span></td>
                 <td>{showDate(s.date)}</td>
-                <td><span className={'tag ' + s.status}>{s.status}</span></td>
+                <td><span className={'tag ' + (s.cancelled ? 'Cancelled' : s.status)}>{s.cancelled ? 'Cancelled' : s.status}</span></td>
                 <td className="n">{usd(s.priceCents)}</td>
               </tr>
             ))}

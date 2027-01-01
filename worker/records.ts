@@ -14,8 +14,8 @@ const TABLES: Record<keyof Records, { table: string; fields: Record<string, stri
     fields: { id: 'id', first: 'first', last: 'last', email: 'email', phone: 'phone', notes: 'notes', onEmailList: 'on_email_list', version: 'version' },
   },
   shoots: {
-    table: 'shoots', keepsDeleted: true, booleans: ['timeUnknown', 'noMileage'],
-    fields: { id: 'id', contactId: 'contact_id', name: 'name', type: 'type', date: 'date', dueDate: 'due_date', place: 'place', priceCents: 'price_cents', status: 'status', timeUnknown: 'time_unknown', noMileage: 'no_mileage', version: 'version' },
+    table: 'shoots', keepsDeleted: true, booleans: ['timeUnknown', 'noMileage', 'cancelled'],
+    fields: { id: 'id', contactId: 'contact_id', name: 'name', type: 'type', date: 'date', dueDate: 'due_date', place: 'place', priceCents: 'price_cents', status: 'status', timeUnknown: 'time_unknown', noMileage: 'no_mileage', cancelled: 'cancelled', version: 'version' },
   },
   contracts: { table: 'contracts', keepsDeleted: true, fields: { id: 'id', shootId: 'shoot_id', name: 'name', size: 'size', createdAt: 'created_at' } },
   payments: {
@@ -55,7 +55,7 @@ records.get('/data', async c => {
       const t = TABLES[k]
       const pairs = Object.entries(t.fields).map(([f, col]) => `'${f}', ${t.booleans?.includes(f) ? `json(iif(${col}, 'true', 'false'))` : col}`)
       const where = !t.keepsDeleted ? '' : k === 'contracts' ? 'WHERE deleted_at IS NULL AND shoot_id IN (SELECT id FROM shoots WHERE deleted_at IS NULL)' : 'WHERE deleted_at IS NULL'
-      const order = k === 'types' ? 'ORDER BY sort' : ''
+      const order = k === 'types' ? 'ORDER BY name COLLATE NOCASE' : ''
       return db.prepare(`SELECT json_group_array(json_object(${pairs.join(', ')})) AS j FROM (SELECT rowid AS r, * FROM ${t.table} ${where} ${order}) GROUP BY r / 1000`)
     }),
     db.prepare("SELECT json_object('shootId', shoot_id, 'type', type, 'startedAt', started_at) AS j FROM timers WHERE person = ?").bind(c.get('user')),
@@ -215,7 +215,7 @@ function checkRecords(v: unknown): Records {
         const x = row[f]
         const number = /Cents|X100|Bp$|Weeks$|^minutes$|^size$|^version$/.test(f)
         const ok = k === 'locations' && x === null ? f === 'milesX100'
-          : number ? Number.isSafeInteger(x) && (x as number) >= 0
+          : number ? Number.isSafeInteger(x) && (k === 'payments' && f === 'amountCents' ? x !== 0 : (x as number) >= 0)
           : TABLES[k].booleans?.includes(f) ? typeof x === 'boolean'
           : /^(date|startsOn|filedOn)$/.test(f) ? typeof x === 'string' && isDate(x)
           : f === 'dueDate' ? x === '' || (typeof x === 'string' && isDate(x))

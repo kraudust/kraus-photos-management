@@ -4,13 +4,13 @@ import { emailsOf, fullName } from '../shared/logic.ts'
 import {
   type Change, type Contact, type ContactInput, type Contract, type Deleted, type Kind, MAX_PDF_BYTES, type Payment, type Shoot, type ShootType,
 } from '../shared/types.ts'
-import { type App, Conflict, CONTACT, type Ctx, cutoff, type Env, getContact, getShoot, guardFiled, log, NotFound, now, PAYMENT, rememberPlace, save, toContact } from './core.ts'
+import { type App, Conflict, CONTACT, type Ctx, cutoff, type Env, getContact, getShoot, guardPayments, log, NotFound, now, PAYMENT, rememberPlace, save, toContact } from './core.ts'
 import { addresses } from './addresses.ts'
 import { entries } from './entries.ts'
 import { login } from './login.ts'
 import { locations, nameIsFree } from './locations.ts'
 import { records } from './records.ts'
-import { asObject, contactInput, Invalid, price, shootInput, status, version, whole } from './validate.ts'
+import { asObject, contactInput, Invalid, price, shootInput, status, text, version, whole } from './validate.ts'
 
 async function findDuplicates(db: D1Database, input: ContactInput, exceptId = '') {
   const { results } = await db.prepare(`SELECT ${CONTACT} FROM contacts WHERE deleted_at IS NULL AND id <> ?`).bind(exceptId).all()
@@ -139,7 +139,7 @@ app.post('/shoots', async c => {
     if (typeof body.contactId !== 'string' || !body.contactId) throw new Invalid('Pick a client for this shoot.')
     contactId = (await getContact(c.env.DB, body.contactId)).id
   }
-  const shoot: Shoot = { id: crypto.randomUUID(), contactId, ...input, timeUnknown: false, noMileage: false, version: 1 }
+  const shoot: Shoot = { id: crypto.randomUUID(), contactId, ...input, timeUnknown: false, noMileage: false, cancelled: false, version: 1 }
   batch.push(insertShoot(c.env.DB, shoot), log(c, { action: 'added', kind: 'shoot', id: shoot.id, label: shoot.name, after: shoot }))
   const at = batch.length - 2
   const r = await c.env.DB.batch([...batch, ...await rememberPlace(c, shoot.place, body.newLocation)])
@@ -155,8 +155,8 @@ app.put('/shoots/:id', async c => {
   if (typeof body.contactId !== 'string' || !body.contactId) throw new Invalid('Pick a client for this shoot.')
   await checkType(c.env.DB, input.type)
   const contact = await getContact(c.env.DB, body.contactId)
-  const after: Shoot = { id: before.id, contactId: contact.id, ...input, timeUnknown: before.timeUnknown, noMileage: before.noMileage, version: v + 1 }
-  if (before.priceCents !== after.priceCents || before.date !== after.date) await guardFiled(c, [{ shoot: before, next: after }])
+  const after: Shoot = { id: before.id, contactId: contact.id, ...input, timeUnknown: before.timeUnknown, noMileage: before.noMileage, cancelled: before.cancelled, version: v + 1 }
+  if (before.priceCents !== after.priceCents || before.date !== after.date) await guardPayments(c, [{ shoot: before, next: after }])
   await save(c, c.env.DB.prepare(
     `UPDATE shoots SET contact_id = ?, name = ?, type = ?, date = ?, due_date = ?, place = ?, price_cents = ?, status = ?, version = version + 1
      WHERE id = ? AND version = ? AND deleted_at IS NULL
@@ -173,6 +173,18 @@ app.put('/shoots/:id/status', async c => {
   const after: Shoot = { ...before, status: to, version: before.version + 1 }
   await save(c, c.env.DB.prepare('UPDATE shoots SET status = ?, version = version + 1 WHERE id = ? AND version = ? AND deleted_at IS NULL')
     .bind(to, before.id, before.version), { action: 'edited', kind: 'shoot', id: before.id, label: before.name, before, after })
+  return c.json(after)
+})
+
+/** A cancelled shoot keeps what was paid, but owes nothing more. */
+app.put('/shoots/:id/cancelled', async c => {
+  const { cancelled } = asObject(await c.req.json())
+  if (typeof cancelled !== 'boolean') throw new Invalid('Say whether the shoot is cancelled.')
+  const before = await getShoot(c.env.DB, c.req.param('id'))
+  if (before.cancelled === cancelled) return c.json(before)
+  const after: Shoot = { ...before, cancelled, version: before.version + 1 }
+  await save(c, c.env.DB.prepare('UPDATE shoots SET cancelled = ?, version = version + 1 WHERE id = ? AND version = ? AND deleted_at IS NULL')
+    .bind(cancelled ? 1 : 0, before.id, before.version), { action: 'edited', kind: 'shoot', id: before.id, label: before.name, before, after })
   return c.json(after)
 })
 
@@ -277,10 +289,25 @@ app.delete('/contracts/:id', async c => {
 
 // Settings, deleted items and history
 
-app.put('/types/:name', async c => {
+const usual = (body: Record<string, unknown>) => ({
+  priceCents: price(body.priceCents),
+  deliveryWeeks: whole(body.deliveryWeeks, 1, 104, 'Enter delivery as whole weeks, from 1 to 104.'),
+})
+
+app.post('/types', async c => {
   const body = asObject(await c.req.json())
-  const priceCents = price(body.priceCents)
-  const deliveryWeeks = whole(body.deliveryWeeks, 1, 104, 'Enter delivery as whole weeks, from 1 to 104.')
+  const type: ShootType = { name: text(body, 'name', 'Type', 50, true), ...usual(body) }
+  const { results } = await c.env.DB.prepare('SELECT name FROM shoot_types').all<{ name: string }>()
+  const same = results.find(t => t.name.toLowerCase() === type.name.toLowerCase())
+  if (same) throw new Conflict(`There is already a type called ${same.name}.`)
+  await save(c, c.env.DB.prepare('INSERT INTO shoot_types (name, price_cents, delivery_weeks, sort) SELECT ?, ?, ?, coalesce(max(sort), 0) + 1 FROM shoot_types')
+    .bind(type.name, type.priceCents, type.deliveryWeeks),
+  { action: 'added', kind: 'shoot type', id: type.name, label: type.name, after: type })
+  return c.json(type, 201)
+})
+
+app.put('/types/:name', async c => {
+  const { priceCents, deliveryWeeks } = usual(asObject(await c.req.json()))
   const name = c.req.param('name')
   const before = await c.env.DB.prepare('SELECT name, price_cents AS priceCents, delivery_weeks AS deliveryWeeks FROM shoot_types WHERE name = ?').bind(name).first<ShootType>()
   if (!before) throw new NotFound('That type was not found.')
@@ -322,7 +349,7 @@ app.post('/deleted/:kind/:id/restore', async c => {
   if (!row) throw new NotFound('That can no longer be restored.')
   if (kind === 'payment') {
     const p = (await c.env.DB.prepare(`SELECT ${PAYMENT} FROM payments WHERE id = ?`).bind(id).first<Payment>())!
-    await guardFiled(c, [{ shoot: await getShoot(c.env.DB, p.shootId), change: l => [...l, p] }])
+    await guardPayments(c, [{ shoot: await getShoot(c.env.DB, p.shootId), change: l => [...l, p] }])
   }
   if (kind === 'location') await nameIsFree(c, row.label, id)
   const batch = [

@@ -2,7 +2,7 @@ import type { D1Database, D1PreparedStatement, R2Bucket } from '@cloudflare/work
 import type { Context } from 'hono'
 import { quarterEffect, quarterName } from '../shared/books.ts'
 import type { Contact, Location, Payment, Shoot, TaxRate } from '../shared/types.ts'
-import { addressOf, milesX100 } from './validate.ts'
+import { addressOf, Invalid, milesX100 } from './validate.ts'
 
 export interface Env {
   DB: D1Database
@@ -28,7 +28,7 @@ export class NotFound extends Error {}
 const STALE = 'This was changed somewhere else since you opened it. Close this, check the latest version, then try again.'
 
 export const CONTACT = 'id, first, last, email, phone, notes, on_email_list AS onEmailList, version'
-export const SHOOT = 'id, contact_id AS contactId, name, type, date, due_date AS dueDate, place, price_cents AS priceCents, status, time_unknown AS timeUnknown, no_mileage AS noMileage, version'
+export const SHOOT = 'id, contact_id AS contactId, name, type, date, due_date AS dueDate, place, price_cents AS priceCents, status, time_unknown AS timeUnknown, no_mileage AS noMileage, cancelled, version'
 export const toContact = (r: Record<string, unknown>) => ({ ...r, onEmailList: r.onEmailList === 1 }) as unknown as Contact
 
 export async function getContact(db: D1Database, id: string) {
@@ -39,7 +39,7 @@ export async function getContact(db: D1Database, id: string) {
 export async function getShoot(db: D1Database, id: string) {
   const r = await db.prepare(`SELECT ${SHOOT} FROM shoots WHERE id = ? AND deleted_at IS NULL`).bind(id).first()
   if (!r) throw new NotFound('That shoot was not found. It may have been deleted.')
-  return { ...r, timeUnknown: r.timeUnknown === 1, noMileage: r.noMileage === 1 } as unknown as Shoot
+  return { ...r, timeUnknown: r.timeUnknown === 1, noMileage: r.noMileage === 1, cancelled: r.cancelled === 1 } as unknown as Shoot
 }
 
 export interface Entry { action: string; kind: string; id: string; label: string; before?: unknown; after?: unknown }
@@ -87,17 +87,18 @@ export const TAX_RATE = 'starts_on AS startsOn, state_bp AS stateBp, city_bp AS 
 export const taxRates = async (db: D1Database) => (await db.prepare(`SELECT ${TAX_RATE} FROM tax_rates`).all<TaxRate>()).results
 
 /**
- * Refuses a change that would alter a quarter already filed. Changing a price, or adding an earlier payment,
+ * Refuses a change that would refund more than a shoot was paid, or alter a quarter already filed. Changing a price, or adding an earlier payment,
  * can turn a later payment into a tip, so this compares the shoot's whole effect before and after.
  */
-export async function guardFiled(c: Ctx, checks: { shoot: Shoot; next?: Shoot; change?: (p: Payment[]) => Payment[] }[]) {
+export async function guardPayments(c: Ctx, checks: { shoot: Shoot; next?: Shoot; change?: (p: Payment[]) => Payment[] }[]) {
   const { results: filed } = await c.env.DB.prepare('SELECT quarter FROM filed_quarters').all<{ quarter: string }>()
-  if (!filed.length) return
   const rates = await taxRates(c.env.DB)
   for (const { shoot, next, change } of checks) {
     const { results } = await c.env.DB.prepare(`SELECT ${PAYMENT} FROM payments WHERE shoot_id = ? AND deleted_at IS NULL`).bind(shoot.id).all<Payment>()
+    const changed = change ? change(results) : results
+    if (change && changed.reduce((a, p) => a + p.amountCents, 0) < 0) throw new Invalid('Refunds on this shoot would come to more than was paid for it.')
     const before = quarterEffect(shoot, results, rates)
-    const after = quarterEffect(next ?? shoot, change ? change(results) : results, rates)
+    const after = quarterEffect(next ?? shoot, changed, rates)
     for (const { quarter } of filed)
       if (before.get(quarter) !== after.get(quarter))
         throw new Conflict(`Sales tax for ${quarterName(quarter)} is already filed, and this would change it. Unlock that quarter on the Taxes page first.`)

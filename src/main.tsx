@@ -3,6 +3,7 @@ import './style.css'
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Backup } from './pages/Backup.tsx'
+import { Calendar } from './pages/Calendar.tsx'
 import { ContactPage, Contacts } from './pages/Contacts.tsx'
 import { Home } from './pages/Home.tsx'
 import { ExpensesPage, MileagePage, PaymentsPage, TimePage } from './pages/Lists.tsx'
@@ -17,7 +18,7 @@ import whiteLogo from './logo-white.png'
 import { TimerBar } from './TimerBar.tsx'
 
 const PAGES = [
-  ['home', 'Home'], ['shoots', 'Shoots'], ['contacts', 'Contacts'], ['time', 'Time'], ['payments', 'Payments'], ['mileage', 'Mileage'], ['locations', 'Locations'],
+  ['home', 'Home'], ['shoots', 'Shoots'], ['calendar', 'Calendar'], ['contacts', 'Contacts'], ['time', 'Time'], ['payments', 'Payments'], ['mileage', 'Mileage'], ['locations', 'Locations'],
   ['expenses', 'Expenses'], ['taxes', 'Taxes'], ['reports', 'Reports'], ['backup', 'Backup'], ['settings', 'Settings'],
 ] as const
 const read = () => location.hash.replace(/^#\/?/, '').split('/')
@@ -38,13 +39,14 @@ function App() {
         <nav style={{ display: 'contents' }}>
           {PAGES.map(([k, label]) => <a key={k} href={'#/' + k} className={k === here ? 'on' : ''} aria-current={k === here ? 'page' : undefined}>{label}</a>)}
         </nav>
-        <small>Test version with made-up clients. Don't enter real client details yet.</small>
+        {location.hostname === 'localhost' && <small>{location.port === '5182' ? 'Your real records, in a trial copy on this Mac.' : "Test version with made-up clients. Don't enter real client details here."}</small>}
       </aside>
       <AppState>
         <TimerBar />
         <main>
           {here === 'home' && <Home />}
           {here === 'shoots' && (id ? <ShootPage key={id} id={id} /> : <Shoots />)}
+          {here === 'calendar' && <Calendar />}
           {here === 'contacts' && (id ? <ContactPage key={id} id={id} /> : <Contacts />)}
           {here === 'time' && <TimePage />}
           {here === 'payments' && <PaymentsPage />}

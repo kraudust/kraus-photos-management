@@ -25,8 +25,9 @@ export function Home() {
   const now = today()
   const close = () => setOpen(null)
 
-  const missing = data.shoots.filter(s => s.date <= now && s.date >= TIME_TRACKED_SINCE && !s.timeUnknown && !books.minutes(s, 'Photoshoot')).sort((a, b) => -oldestFirst(a, b))
-  const unplaced = data.shoots.filter(s => s.date >= TIME_TRACKED_SINCE && !s.place.trim()).sort(oldestFirst)
+  const live = data.shoots.filter(s => !s.cancelled)
+  const missing = live.filter(s => s.date <= now && s.date >= TIME_TRACKED_SINCE && !s.timeUnknown && !books.minutes(s, 'Photoshoot')).sort((a, b) => -oldestFirst(a, b))
+  const unplaced = live.filter(s => s.date >= TIME_TRACKED_SINCE && !s.place.trim()).sort(oldestFirst)
   // the location comes first, since it usually brings the miles with it
   const undriven = books.missingMileage(now).filter(([s]) => s!.place.trim())
   /** Average photoshoot time for shoots of the same type, to the nearest 5 minutes. */
@@ -43,9 +44,9 @@ export function Home() {
     }
     await refresh()
   }
-  const toEdit = data.shoots.filter(s => (s.status === 'Editing' || s.status === 'Shot') && s.date <= now).sort((a, b) => ((a.dueDate || '9') < (b.dueDate || '9') ? -1 : a.dueDate === b.dueDate ? oldestFirst(a, b) : 1))
-  const passed = data.shoots.filter(s => s.status === 'Booked' && s.date < now).sort(oldestFirst)
-  const coming = data.shoots.filter(s => s.date >= now && s.status === 'Booked').sort(oldestFirst)
+  const toEdit = live.filter(s => (s.status === 'Editing' || s.status === 'Shot') && s.date <= now).sort((a, b) => ((a.dueDate || '9') < (b.dueDate || '9') ? -1 : a.dueDate === b.dueDate ? oldestFirst(a, b) : 1))
+  const passed = live.filter(s => s.status === 'Booked' && s.date < now).sort(oldestFirst)
+  const coming = live.filter(s => s.date >= now && s.status === 'Booked').sort(oldestFirst)
   const owing = data.shoots.filter(s => s.date <= now).map(s => ({ s, owes: books.money(s).owes })).filter(x => x.owes > 0).sort((a, b) => oldestFirst(a.s, b.s))
 
   const current = quarterOf(now), q = books.quarter(current)
